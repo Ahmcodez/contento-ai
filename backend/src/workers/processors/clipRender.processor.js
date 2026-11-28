@@ -1,4 +1,5 @@
 const logger = require('../../logger');
+const JobCancelledError = require('../../utils/JobCancelledError');
 const db = require('../../db/client');
 const config = require('../../config');
 const processingJobRepository = require('../../repositories/processingJob.repository');
@@ -72,8 +73,16 @@ async function processClipRender(job) {
   const outcomes = await mapWithConcurrency(
     clipCandidates,
     config.limits.clipRenderConcurrencyPerJob,
-    (clipCandidate) => clipRenderService.renderClip({ mediaAsset, transcriptSegments: normalizedSegments, clipCandidate }),
+    async (clipCandidate) => {
+      // Cancel stops clips that haven't started; one already inside ffmpeg finishes.
+      const current = await db('processing_jobs').where({ id: processingJobId }).select('state').first();
+      if (current && current.state === 'CANCELLED') throw new JobCancelledError(processingJobId);
+      return clipRenderService.renderClip({ mediaAsset, transcriptSegments: normalizedSegments, clipCandidate });
+    },
   );
+  if (outcomes.some((o) => o.status === 'rejected' && o.reason instanceof JobCancelledError)) {
+    throw new JobCancelledError(processingJobId);
+  }
 
   let successCount = 0;
   const failures = [];

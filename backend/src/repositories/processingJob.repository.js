@@ -1,3 +1,4 @@
+const JobCancelledError = require('../utils/JobCancelledError');
 const db = require('../db/client');
 
 const TABLE = 'processing_jobs';
@@ -40,8 +41,26 @@ async function findByIdForUser(id, userId) {
     .first();
 }
 
-async function transitionState(id, { fromState, toState, progressPercent, errorMessage, failureStage, metadata }) {
+/**
+ * Moves a job to a new state and records the event.
+ *
+ * A CANCELLED job never moves again: a stage that was queued or running when the user
+ * pressed Cancel gets a JobCancelledError instead of reviving the job. The row is locked
+ * for the read so a cancel and a stage finishing at the same moment can't both win.
+ *
+ * `refuseIfTerminal` is for the cancel request itself: if the job already finished (or
+ * failed) in the meantime, nothing is written and null is returned.
+ */
+async function transitionState(id, { fromState, toState, progressPercent, errorMessage, failureStage, metadata, refuseIfTerminal = false }) {
   return db.transaction(async (trx) => {
+    const current = await trx(TABLE).where({ id }).forUpdate().first();
+    if (current && current.state === 'CANCELLED' && toState !== 'CANCELLED') {
+      throw new JobCancelledError(id);
+    }
+    if (current && refuseIfTerminal && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(current.state)) {
+      return null;
+    }
+
     const updates = { state: toState, updated_at: trx.fn.now() };
     if (progressPercent !== undefined) updates.progress_percent = progressPercent;
     if (errorMessage !== undefined) updates.error_message = errorMessage;

@@ -1,3 +1,4 @@
+const JobCancelledError = require('../utils/JobCancelledError');
 const { Worker, UnrecoverableError } = require('bullmq');
 const connection = require('../redis/client');
 const config = require('../config');
@@ -207,6 +208,12 @@ function wrapWithErrorPersistence(queueName, handler, idField = 'processingJobId
     } catch (err) {
       const durationMs = Date.now() - startedAt;
       metrics.recordDuration(queueName, durationMs);
+      if (err instanceof JobCancelledError) {
+        // The user cancelled this job. Not a failure and not worth retrying: just stop.
+        metrics.increment('stage_skipped_cancelled', { stage: queueName });
+        stageLogger.info({ durationMs }, 'stage stopped, job was cancelled');
+        return;
+      }
       metrics.increment('stage_failed', { stage: queueName });
       stageLogger.error({ durationMs, err: err.message, attemptsMade: job.attemptsMade }, 'stage failed');
 

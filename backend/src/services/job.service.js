@@ -88,7 +88,12 @@ async function cancelJob(userId, jobId) {
   const updated = await processingJobRepository.transitionState(jobId, {
     fromState: job.state,
     toState: 'CANCELLED',
+    refuseIfTerminal: true,
   });
+  if (!updated) {
+    // It finished or failed between the check above and the write.
+    throw AppError.conflict('Job has already finished and cannot be cancelled', 'ALREADY_TERMINAL');
+  }
   return { id: updated.id, state: updated.state };
 }
 
