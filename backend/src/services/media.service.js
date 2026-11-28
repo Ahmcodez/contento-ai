@@ -58,7 +58,22 @@ async function createMediaAssetFromLocalFile(projectId, userId, filePath, { disp
 
   const duplicate = await mediaAssetRepository.findByChecksum(projectId, checksum);
   if (duplicate) {
-    throw AppError.conflict('This exact video has already been added to this project', 'DUPLICATE_UPLOAD');
+    // The same video is normally refused (it would double the AI and render cost). The one
+    // exception: every job it ever had was cancelled. A cancelled job can't be resumed, so
+    // without this the video would be stuck in the project for good (the unique checksum
+    // blocks a second row). Start a fresh job on the video that is already stored.
+    const jobStates = await db('processing_jobs').where({ media_asset_id: duplicate.id }).pluck('state');
+    const onlyCancelled = jobStates.length > 0 && jobStates.every((state) => state === 'CANCELLED');
+    if (!onlyCancelled) {
+      throw AppError.conflict('This exact video has already been added to this project', 'DUPLICATE_UPLOAD');
+    }
+    const processingJob = await processingJobRepository.create(null, {
+      mediaAssetId: duplicate.id,
+      state: 'UPLOADED',
+      requestedClipCount,
+    });
+    await enqueueVideoValidate({ processingJobId: processingJob.id, mediaAssetId: duplicate.id });
+    return { mediaAsset: duplicate, processingJob };
   }
 
   const project = await projectRepository.findByIdForWorkspaces(projectId, await workspaceService.getWorkspaceIdsForUser(userId));
