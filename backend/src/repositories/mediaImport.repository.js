@@ -1,4 +1,5 @@
 const db = require('../db/client');
+const JobCancelledError = require('../utils/JobCancelledError');
 
 const TABLE = 'media_imports';
 
@@ -34,13 +35,27 @@ async function findByIdScoped(id, workspaceIds) {
  * `updates` fields differ enough that a shared abstraction would need
  * as many special cases as just having two small functions.
  */
-async function transitionState(id, { fromState, toState, progressPercent, errorMessage, failureStage, metadata, extra }) {
+/**
+ * A CANCELLED import never moves again (same rule as processing jobs): a stage that was
+ * queued or running when the user cancelled gets a JobCancelledError. `onlyFromStates` is
+ * for the cancel request itself: if the import is no longer in one of those states (it
+ * moved on or finished in the meantime) nothing is written and null is returned.
+ */
+async function transitionState(id, { fromState, toState, progressPercent, errorMessage, failureStage, metadata, extra, onlyFromStates }) {
   return db.transaction(async (trx) => {
+    const current = await trx(TABLE).where({ id }).forUpdate().first();
+    if (current && current.state === 'CANCELLED' && toState !== 'CANCELLED') {
+      throw new JobCancelledError(id, 'Import');
+    }
+    if (current && onlyFromStates && !onlyFromStates.includes(current.state)) {
+      return null;
+    }
+
     const updates = { state: toState, updated_at: trx.fn.now(), ...(extra || {}) };
     if (progressPercent !== undefined) updates.progress_percent = progressPercent;
     if (errorMessage !== undefined) updates.error_message = errorMessage;
     if (failureStage !== undefined) updates.failure_stage = failureStage;
-    if (toState === 'COMPLETED' || toState === 'FAILED') {
+    if (toState === 'COMPLETED' || toState === 'FAILED' || toState === 'CANCELLED') {
       updates.completed_at = trx.fn.now();
     }
 

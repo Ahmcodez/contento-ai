@@ -24,8 +24,8 @@ class YtDlpProvider extends URLProvider {
     };
   }
 
-  async download(url, destPath, { maxBytes } = {}) {
-    const result = await ytdlpRunner.downloadTo(url, destPath, { maxBytes });
+  async download(url, destPath, { maxBytes, signal } = {}) {
+    const result = await ytdlpRunner.downloadTo(url, destPath, { maxBytes, signal });
     // yt-dlp doesn't hand back a clean final size/duration on stdout in
     // a way worth parsing here — the caller (urlImportDownload.processor.js)
     // runs ffprobe on the downloaded file regardless, exactly like the

@@ -5,7 +5,7 @@
  * yt-dlp's interface this app uses: `-J` for metadata, and a download that writes a real media
  * file to the `-o` template and prints its path for `--print after_move:filepath`.
  *
- * The URL picks the scenario ("long", "live", "private", "fail", "noaudio", "slow"). Every
+ * The URL picks the scenario ("long", "live", "private", "fail", "noaudio", "slow", "hang"). Every
  * invocation's arguments are appended to <tmpdir>/fake-yt-dlp.log so tests can assert on exactly what
  * the app asked yt-dlp to do.
  */
@@ -50,6 +50,8 @@ if (args.includes('-J')) {
 
 // ---- a download
 if (/fail/.test(url)) fail('ERROR: Unable to download webpage: something unexpected happened');
+// "hang" never finishes on its own; the only way out is being killed (a user cancelling the import).
+if (/hang/.test(url)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 if (/slow/.test(url)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
 
 const template = args[args.indexOf('-o') + 1];

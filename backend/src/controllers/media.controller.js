@@ -41,4 +41,9 @@ const confirmUrlImport = asyncHandler(async (req, res) => {
   res.status(200).json({ mediaImport });
 });
 
-module.exports = { upload, getOne, createUrlImport, getUrlImport, confirmUrlImport };
+const cancelUrlImport = asyncHandler(async (req, res) => {
+  const mediaImport = await urlImportService.cancelImport(req.user.id, req.params.mediaImportId);
+  res.json({ mediaImport });
+});
+
+module.exports = { upload, getOne, createUrlImport, getUrlImport, confirmUrlImport, cancelUrlImport };

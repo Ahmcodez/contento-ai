@@ -1,6 +1,7 @@
 const db = require('../db/client');
 const { resolveClipCount } = require('../utils/clipCount');
 const AppError = require('../utils/AppError');
+const JobCancelledError = require('../utils/JobCancelledError');
 const projectRepository = require('../repositories/project.repository');
 const mediaImportRepository = require('../repositories/mediaImport.repository');
 const workspaceService = require('./workspace.service');
@@ -107,13 +108,50 @@ async function confirmImport(userId, mediaImportId, clipCount) {
     await quotaService.assertWithinMonthlyProcessingMinutes(userId, Number(mediaImport.duration_seconds) / 60);
   }
 
-  const updated = await mediaImportRepository.transitionState(mediaImportId, {
-    fromState: 'WAITING_CONFIRMATION',
-    toState: 'DOWNLOADING',
-    progressPercent: 60,
-  });
+  let updated;
+  try {
+    updated = await mediaImportRepository.transitionState(mediaImportId, {
+      fromState: 'WAITING_CONFIRMATION',
+      toState: 'DOWNLOADING',
+      progressPercent: 60,
+    });
+  } catch (err) {
+    if (err instanceof JobCancelledError) {
+      throw AppError.conflict('This import was cancelled', 'NOT_READY');
+    }
+    throw err;
+  }
   await enqueueUrlImportDownload({ mediaImportId });
   return serialize(updated);
 }
 
-module.exports = { createImport, getImport, confirmImport, serialize };
+/** States in which an import can still be cancelled. Once the file is being validated the
+ * processing job already exists, so it is past the point of cancelling an import. */
+const CANCELLABLE_IMPORT_STATES = ['DETECTING_PROVIDER', 'FETCHING_METADATA', 'WAITING_CONFIRMATION', 'DOWNLOADING'];
+
+/**
+ * Cancels a URL import that hasn't produced a video yet. A running download is stopped by
+ * the worker, which notices the state change; nothing was created yet, so there is
+ * nothing else to clean up here.
+ */
+async function cancelImport(userId, mediaImportId) {
+  const workspaceIds = await workspaceService.getWorkspaceIdsForUser(userId);
+  const mediaImport = await mediaImportRepository.findByIdScoped(mediaImportId, workspaceIds);
+  if (!mediaImport) {
+    throw AppError.notFound('Import not found');
+  }
+  const updated = await mediaImportRepository.transitionState(mediaImportId, {
+    fromState: mediaImport.state,
+    toState: 'CANCELLED',
+    onlyFromStates: CANCELLABLE_IMPORT_STATES,
+  });
+  if (!updated) {
+    throw AppError.conflict(
+      `This import is already ${mediaImport.state === 'CANCELLED' ? 'cancelled' : 'finished or finishing'} and cannot be cancelled`,
+      'NOT_CANCELLABLE',
+    );
+  }
+  return serialize(updated);
+}
+
+module.exports = { createImport, getImport, confirmImport, cancelImport, serialize, CANCELLABLE_IMPORT_STATES };

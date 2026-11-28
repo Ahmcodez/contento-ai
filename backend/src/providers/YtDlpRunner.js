@@ -70,10 +70,13 @@ function classifyStderr(stderr) {
   return new ProviderError('The video could not be imported from this source right now.', { retryable: true, reason: 'extraction_failed', statusCode: 422 });
 }
 
-function run(args, { timeoutMs, maxBuffer = 10 * 1024 * 1024 } = {}) {
+function run(args, { timeoutMs, maxBuffer = 10 * 1024 * 1024, signal } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(config.ytdlp.path, args, { timeout: timeoutMs, maxBuffer }, (err, stdout, stderr) => {
+    execFile(config.ytdlp.path, args, { timeout: timeoutMs, maxBuffer, signal }, (err, stdout, stderr) => {
       if (err) {
+        // Aborted on purpose (the user cancelled): hand the abort back as is. It must not be
+        // mistaken for a timeout below, since a killed child also has err.killed set.
+        if (err.name === 'AbortError' || err.code === 'ABORT_ERR') return reject(err);
         if (err.code === 'ENOENT') {
           return reject(
             new ProviderError(
@@ -165,7 +168,7 @@ async function getMetadataJson(url) {
  * --quiet suppresses yt-dlp's normal progress/status output so the
  * `--print` line is reliably the only thing worth parsing from stdout.
  */
-async function downloadTo(url, destPath, { maxBytes } = {}) {
+async function downloadTo(url, destPath, { maxBytes, signal } = {}) {
   // yt-dlp's --ffmpeg-location does a literal file-existence check, not a
   // PATH search — a bare "ffmpeg" that works fine for this app's own
   // direct ffmpeg calls (PATH-resolved by the OS) makes yt-dlp silently
@@ -205,7 +208,7 @@ async function downloadTo(url, destPath, { maxBytes } = {}) {
   }
   args.push(url);
 
-  const { stdout, stderr } = await run(args, { timeoutMs: config.ytdlp.downloadTimeoutMs });
+  const { stdout, stderr } = await run(args, { timeoutMs: config.ytdlp.downloadTimeoutMs, signal });
   const lines = stdout.split('\n').map((l) => l.trim()).filter(Boolean);
   const reportedPath = lines[lines.length - 1];
 

@@ -102,6 +102,13 @@ includes `{ "data": [...], "pagination": { "page", "pageSize", "total" } }`.
 - Auth: bearer + ownership.
 - Response `200`: `{ id, state: "CANCELLED" }`.
 - Errors: `409 ALREADY_TERMINAL` if job already completed/failed/cancelled.
+- Cancelling is final. A stage that was already queued or running when the job was cancelled stops without recording a failure and cannot move the job on; a render already inside ffmpeg finishes its current clip, but no new clip starts. Cancelling a job that finished a moment earlier also returns `409`.
+
+### `POST /api/v1/media-imports/:mediaImportId/cancel`
+- Auth: bearer + ownership (another user's import is a `404`).
+- Response `200`: `{ mediaImport }` with `state: "CANCELLED"`.
+- Allowed while the import is `DETECTING_PROVIDER`, `FETCHING_METADATA`, `WAITING_CONFIRMATION` or `DOWNLOADING`. A running yt-dlp download is stopped and its partial file removed; a direct-link download can't be interrupted, so it finishes and the file is discarded.
+- Errors: `409 NOT_CANCELLABLE` if the import is already `VALIDATING_MEDIA`, `COMPLETED`, `FAILED` or `CANCELLED`.
 
 ### `POST /api/v1/jobs/:jobId/retry`
 - Auth: bearer + ownership.

@@ -55,5 +55,6 @@ router.get('/media/:mediaAssetId', requireAuth, validate(mediaIdParam), controll
 router.post('/projects/:id/media/url', requireAuth, urlImportLimiter, validate(idParam), validate(pasteUrlBody), controller.createUrlImport);
 router.get('/media-imports/:mediaImportId', requireAuth, validate(mediaImportIdParam), controller.getUrlImport);
 router.post('/media-imports/:mediaImportId/confirm', requireAuth, validate(mediaImportIdParam), validate(confirmImportBody), controller.confirmUrlImport);
+router.post('/media-imports/:mediaImportId/cancel', requireAuth, validate(mediaImportIdParam), controller.cancelUrlImport);
 
 module.exports = router;

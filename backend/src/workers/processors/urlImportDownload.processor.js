@@ -1,3 +1,4 @@
+const JobCancelledError = require('../../utils/JobCancelledError');
 const fs = require('fs/promises');
 const path = require('path');
 const config = require('../../config');
@@ -8,6 +9,9 @@ const { getProviderByName, resolveProvider } = require('../../providers/Provider
 const { ProviderError } = require('../../providers/URLProvider');
 const mediaService = require('../../services/media.service');
 const AppError = require('../../utils/AppError');
+
+/** How often a running download checks whether the user cancelled it. */
+const CANCEL_POLL_MS = 1000;
 
 /**
  * DOWNLOADING -> VALIDATING_MEDIA -> COMPLETED|FAILED. Runs only after
@@ -56,12 +60,29 @@ module.exports = async function processUrlImportDownload(job) {
     await fs.rm(`${requestedPath}.part`, { force: true }).catch(() => {}); // yt-dlp leaves a .part file on interruption
   };
 
+  // While the download runs, watch for the user cancelling. Providers that run yt-dlp stop
+  // the process when the signal fires; a direct file link can't be interrupted, so it
+  // finishes and the cancellation is caught right after (the file is then thrown away).
+  const abortController = new AbortController();
+  const cancelWatcher = setInterval(async () => {
+    try {
+      const current = await db('media_imports').where({ id: mediaImportId }).select('state').first();
+      if (current && current.state === 'CANCELLED') abortController.abort();
+    } catch {
+      // a failed check just means we look again next tick
+    }
+  }, CANCEL_POLL_MS);
+
   try {
     await fs.mkdir(config.storage.tmpPath, { recursive: true });
-    const downloadResult = await provider.download(mediaImport.source_url, requestedPath, { maxBytes });
+    const downloadResult = await provider.download(mediaImport.source_url, requestedPath, { maxBytes, signal: abortController.signal });
     actualPath = downloadResult?.filePath || requestedPath;
   } catch (err) {
+    clearInterval(cancelWatcher);
     await cleanupTmp();
+    if (abortController.signal.aborted || err?.name === 'AbortError') {
+      throw new JobCancelledError(mediaImportId, 'Import');
+    }
     if (err instanceof ProviderError && !err.retryable) {
       await mediaImportRepository.transitionState(mediaImportId, {
         fromState: 'DOWNLOADING',
@@ -74,11 +95,18 @@ module.exports = async function processUrlImportDownload(job) {
     throw err; // retryable — let BullMQ's backoff/retry handle it
   }
 
-  await mediaImportRepository.transitionState(mediaImportId, {
-    fromState: 'DOWNLOADING',
-    toState: 'VALIDATING_MEDIA',
-    progressPercent: 90,
-  });
+  clearInterval(cancelWatcher);
+  try {
+    await mediaImportRepository.transitionState(mediaImportId, {
+      fromState: 'DOWNLOADING',
+      toState: 'VALIDATING_MEDIA',
+      progressPercent: 90,
+    });
+  } catch (err) {
+    // Cancelled while the file was finishing: nothing was created yet, so just drop the file.
+    await cleanupTmp();
+    throw err;
+  }
 
   try {
     const { mediaAsset, processingJob } = await mediaService.createMediaAssetFromLocalFile(

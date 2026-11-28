@@ -108,3 +108,6 @@ An import whose queue job is lost (crash, Redis flush) is re-enqueued, or failed
 after a bounded number of tries, by the stuck-job reaper
 (`docs/STUCK_JOB_REAPER.md`); `WAITING_CONFIRMATION` is waiting on the user and is
 left alone.
+
+## Cancelling
+`POST /media-imports/:id/cancel` moves an import to `CANCELLED` (terminal, like `COMPLETED`/`FAILED`) while it is resolving, waiting for confirmation or downloading. `CANCELLED` is final: `mediaImportRepository.transitionState` refuses to move a cancelled import and throws `JobCancelledError`, which the worker wrapper treats as "stop quietly" (no failure, no retry). While `url-import.download` runs it checks once a second; on cancel it aborts the yt-dlp process and deletes the partial file. Direct file links go through `ssrfSafeFetch`, which has no abort hook, so that download finishes and the file is dropped. Once the file is being validated (`VALIDATING_MEDIA`) the processing job already exists, so the import can no longer be cancelled; cancel the job instead.
