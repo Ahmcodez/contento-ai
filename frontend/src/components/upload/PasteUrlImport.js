@@ -4,7 +4,8 @@ import { useState, useEffect } from 'react';
 import Button from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import ProgressBar from '@/components/ui/ProgressBar';
-import { createUrlImport, confirmUrlImport } from '@/lib/api/urlImport';
+import { createUrlImport, confirmUrlImport, cancelUrlImport } from '@/lib/api/urlImport';
+import CancelButton from '@/components/ui/CancelButton';
 import ClipCountPicker from '@/components/upload/ClipCountPicker';
 import { DEFAULT_CLIP_COUNT } from '@/lib/clipCount';
 import { useMediaImportStatus } from '@/lib/hooks/useMediaImportStatus';
@@ -72,6 +73,26 @@ export default function PasteUrlImport({ projectId, onImported }) {
     setMediaImportId(null);
   }
 
+  // Stops the import on the server (a running download is killed there) and goes back to
+  // the empty form. If the import has moved on in the meantime the server says no and the
+  // CancelButton shows that message, so polling just carries on.
+  async function handleCancel() {
+    await cancelUrlImport(mediaImportId);
+    reset();
+  }
+
+  // "Choose a different URL" on the preview: also tell the server, so a preview nobody is
+  // going to confirm doesn't sit in WAITING_CONFIRMATION. Best effort; the form resets anyway.
+  async function handleChooseDifferent() {
+    const id = mediaImportId;
+    reset();
+    try {
+      await cancelUrlImport(id);
+    } catch {
+      // nothing to undo: it was only a preview
+    }
+  }
+
   // Fire the completion callback from an effect, never during render.
   // Calling it inline in the render path meant the parent's
   // router.push() ran while this component was still rendering, which
@@ -133,6 +154,18 @@ export default function PasteUrlImport({ projectId, onImported }) {
     );
   }
 
+  if (state === 'CANCELLED') {
+    return (
+      <div className="rounded-lg border border-mist p-6">
+        <p className="text-sm font-medium text-graphite">Import cancelled</p>
+        <p className="mt-1 text-[13px] text-steel">Nothing was downloaded or added to your project.</p>
+        <Button variant="ghost" size="sm" onClick={reset} className="mt-4">
+          Start over
+        </Button>
+      </div>
+    );
+  }
+
   if (pollError && !mediaImport) {
     return (
       <div className="rounded-lg border border-mist p-6">
@@ -150,6 +183,7 @@ export default function PasteUrlImport({ projectId, onImported }) {
         <div className="flex items-center gap-3">
           <span className="h-4 w-4 animate-spin rounded-full border-[1.5px] border-steel border-t-transparent" />
           <p className="text-sm text-graphite">Fetching video details…</p>
+          <CancelButton onCancel={handleCancel} confirm={false} className="ml-auto" />
         </div>
       </div>
     );
@@ -190,7 +224,7 @@ export default function PasteUrlImport({ projectId, onImported }) {
           <Button onClick={handleConfirm} loading={confirming} disabled={!clipCount}>
             Import &amp; Analyze
           </Button>
-          <Button variant="ghost" onClick={reset}>
+          <Button variant="ghost" onClick={handleChooseDifferent}>
             Choose a different URL
           </Button>
         </div>
@@ -208,6 +242,16 @@ export default function PasteUrlImport({ projectId, onImported }) {
           label={state === 'DOWNLOADING' ? 'Downloading' : 'Validating'}
           className="mt-4"
         />
+        {/* Once the file is being validated the project already exists, so only the download can be cancelled. */}
+        {state === 'DOWNLOADING' && (
+          <CancelButton
+            onCancel={handleCancel}
+            label="Cancel import"
+            question="Stop this import? The download is thrown away and nothing is added to your project."
+            confirmLabel="Yes, stop it"
+            className="mt-4"
+          />
+        )}
       </div>
     );
   }

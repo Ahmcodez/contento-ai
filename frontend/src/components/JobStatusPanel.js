@@ -3,28 +3,20 @@
 import { useState } from 'react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
+import CancelButton from '@/components/ui/CancelButton';
 import StatusBadge from '@/components/StatusBadge';
 import PipelineTimeline from '@/components/PipelineTimeline';
 import { cancelJob, retryJob } from '@/lib/api/jobs';
 
 export default function JobStatusPanel({ job, onChanged }) {
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelError, setCancelError] = useState(null);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState(null);
   const isActive = !['completed', 'failed', 'cancelled'].includes(job.stateGroup);
 
+  // CancelButton asks first and shows any error itself.
   async function handleCancel() {
-    setCancelling(true);
-    setCancelError(null);
-    try {
-      await cancelJob(job.id);
-      onChanged?.();
-    } catch (err) {
-      setCancelError(err.message || 'Could not cancel this job. Please try again.');
-    } finally {
-      setCancelling(false);
-    }
+    await cancelJob(job.id);
+    onChanged?.();
   }
 
   async function handleRetry() {
@@ -42,7 +34,7 @@ export default function JobStatusPanel({ job, onChanged }) {
 
   return (
     <Card className="p-4 sm:p-6">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <StatusBadge stateGroup={job.stateGroup} />
@@ -51,17 +43,17 @@ export default function JobStatusPanel({ job, onChanged }) {
           {job.errorMessage && (
             <p role="alert" className="mt-2 max-w-md text-[13px] leading-relaxed text-tally">{job.errorMessage}</p>
           )}
-          {cancelError && (
-            <p role="alert" className="mt-2 max-w-md text-[13px] leading-relaxed text-tally">{cancelError}</p>
-          )}
           {retryError && (
             <p role="alert" className="mt-2 max-w-md text-[13px] leading-relaxed text-tally">{retryError}</p>
           )}
         </div>
         {isActive && (
-          <Button variant="ghost" size="sm" onClick={handleCancel} loading={cancelling}>
-            Cancel
-          </Button>
+          <CancelButton
+            onCancel={handleCancel}
+            question="Stop processing this video? This can’t be undone."
+            confirmLabel="Yes, stop it"
+            className="ml-auto"
+          />
         )}
         {job.stateGroup === 'failed' && (
           <Button size="sm" onClick={handleRetry} loading={retrying} className="shrink-0">

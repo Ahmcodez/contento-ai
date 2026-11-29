@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { getUrlImport } from '@/lib/api/urlImport';
 
-const TERMINAL_STATES = new Set(['COMPLETED', 'FAILED']);
+const TERMINAL_STATES = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
 // WAITING_CONFIRMATION is a stopping point too, but not "terminal" in the
 // failed/completed sense — the caller (PasteUrlImport) explicitly calls
 // resumePolling() once the user confirms, rather than this hook treating

@@ -23,3 +23,9 @@ export async function confirmUrlImport(mediaImportId, { clipCount } = {}) {
   });
   return data.mediaImport;
 }
+
+/** Stops an import that is resolving, waiting for confirmation or downloading. */
+export async function cancelUrlImport(mediaImportId) {
+  const data = await apiRequest(`/api/v1/media-imports/${mediaImportId}/cancel`, { method: 'POST' });
+  return data.mediaImport;
+}
