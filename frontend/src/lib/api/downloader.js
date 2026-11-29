@@ -22,3 +22,8 @@ export function getDownloadStatus(id) {
 export function downloadFileUrl(id) {
   return `${API_BASE}/api/v1/tools/downloader/jobs/${id}/file`;
 }
+
+/** Stops a download that is still being prepared. Resolves the job's new status ({ state: 'cancelled' }). */
+export function cancelDownload(id) {
+  return apiRequest(`/api/v1/tools/downloader/jobs/${id}/cancel`, { method: 'POST' });
+}

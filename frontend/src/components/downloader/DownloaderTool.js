@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Button from '@/components/ui/Button';
-import { fetchVideoInfo, startDownload, getDownloadStatus, downloadFileUrl } from '@/lib/api/downloader';
+import CancelButton from '@/components/ui/CancelButton';
+import { fetchVideoInfo, startDownload, getDownloadStatus, cancelDownload, downloadFileUrl } from '@/lib/api/downloader';
 
 const POLL_MS = 1500;
 const GIVE_UP_AFTER_MS = 5 * 60 * 1000;
@@ -34,17 +35,23 @@ export default function DownloaderTool({ placeholder = 'Paste a video link here'
   const [selectedId, setSelectedId] = useState(null);
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
-  const stopRef = useRef(false);
+  // Every lookup/download takes a number from this counter and gives up as soon as the
+  // counter moves on (cancel, reset, leaving the page). One shared true/false flag wasn't
+  // enough: cancel, then start again, and the old polling loop would wake up, see "go", and
+  // report the cancelled job.
+  const runRef = useRef(0);
+  const jobIdRef = useRef(null);
 
   useEffect(
     () => () => {
-      stopRef.current = true; // stop polling if the visitor leaves the page
+      runRef.current += 1; // stop polling if the visitor leaves the page
     },
     [],
   );
 
   function reset() {
-    stopRef.current = true;
+    runRef.current += 1;
+    jobIdRef.current = null;
     setUrl('');
     setPhase('idle');
     setInfo(null);
@@ -71,35 +78,69 @@ export default function DownloaderTool({ placeholder = 'Paste a video link here'
     e.preventDefault();
     const value = url.trim();
     if (!value) return fail('Paste the link of the video you want to download.');
-    stopRef.current = false;
+    const run = ++runRef.current;
     setError(null);
     setPhase('looking');
     try {
       const data = await fetchVideoInfo(value);
+      if (run !== runRef.current) return; // cancelled while looking
       setInfo(data);
       const preferred = data.options.find((o) => o.height === 720) || data.options.find((o) => o.kind === 'video') || data.options[0];
       setSelectedId(preferred.id);
       setPhase('choose');
     } catch (err) {
+      if (run !== runRef.current) return;
       fail(err.message || 'We couldn\u2019t read that link. Check it and try again.');
     }
   }
 
+  /** Gives up on reading the link. The request can't be recalled, but its answer is ignored. */
+  function handleCancelLookup() {
+    runRef.current += 1;
+    setPhase('idle');
+  }
+
+  /**
+   * Stops a download that is being prepared and goes back to the format choice, so the
+   * visitor can pick another format. The server kills the download; if telling it fails
+   * the file just expires on its own, so the failure isn't worth showing.
+   */
+  async function handleCancelPreparing() {
+    const id = jobIdRef.current;
+    runRef.current += 1;
+    jobIdRef.current = null;
+    setPhase('choose');
+    if (id) {
+      try {
+        await cancelDownload(id);
+      } catch {
+        // nothing to undo
+      }
+    }
+  }
+
   async function handleDownload() {
+    const run = ++runRef.current;
     setPhase('starting');
     setError(null);
     try {
       const { id } = await startDownload(url.trim(), selectedId);
+      if (run !== runRef.current) {
+        // left or reset while the request was in flight: don't leave the job running
+        cancelDownload(id).catch(() => {});
+        return;
+      }
+      jobIdRef.current = id;
       setPhase('preparing');
       const startedAt = Date.now();
        
       while (true) {
          
         await sleep(POLL_MS);
-        if (stopRef.current) return;
+        if (run !== runRef.current) return;
          
         const status = await getDownloadStatus(id);
-        if (stopRef.current) return;
+        if (run !== runRef.current) return;
         if (status.state === 'ready') {
           setJob(status);
           setPhase('ready');
@@ -107,9 +148,11 @@ export default function DownloaderTool({ placeholder = 'Paste a video link here'
         }
         if (status.state === 'failed') return fail(status.error || 'The video could not be downloaded right now.');
         if (status.state === 'expired') return fail('This download expired. Please start it again.');
+        if (status.state === 'cancelled') return fail('This download was cancelled.');
         if (Date.now() - startedAt > GIVE_UP_AFTER_MS) return fail('This is taking longer than expected. Please try again, or pick a lower quality.');
       }
     } catch (err) {
+      if (run !== runRef.current) return;
       return fail(err.message || 'Something went wrong. Please try again.');
     }
   }
@@ -152,6 +195,15 @@ export default function DownloaderTool({ placeholder = 'Paste a video link here'
       </form>
 
       <div aria-live="polite" className="mt-4">
+        {phase === 'looking' && (
+          <div className="flex items-center gap-3 text-[13px] text-steel">
+            <span>Reading the link…</span>
+            <button type="button" onClick={handleCancelLookup} className="font-medium underline hover:text-graphite">
+              Cancel
+            </button>
+          </div>
+        )}
+
         {phase === 'error' && (
           <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-relaxed text-red-800">
             {error}
@@ -205,7 +257,13 @@ export default function DownloaderTool({ placeholder = 'Paste a video link here'
               <Button onClick={handleDownload} variant="gradientPill" loading={phase === 'starting' || phase === 'preparing'} disabled={phase !== 'choose'}>
                 {phase === 'preparing' ? 'Preparing your file…' : 'Download'}
               </Button>
-              {phase === 'preparing' && <span className="text-[13px] text-steel">This usually takes under a minute. Keep this page open.</span>}
+              {phase === 'preparing' && (
+                <>
+                  {/* No "are you sure?": stopping costs nothing but the minute already spent. */}
+                  <CancelButton onCancel={handleCancelPreparing} confirm={false} label="Cancel" />
+                  <span className="text-[13px] text-steel">This usually takes under a minute. Keep this page open.</span>
+                </>
+              )}
             </div>
           </div>
         )}
