@@ -11,6 +11,7 @@ const router = express.Router();
 router.post('/downloader/info', toolInfoLimiter, validate(infoBody), controller.info);
 router.post('/downloader/jobs', toolDownloadLimiter, validate(createBody), controller.create);
 router.get('/downloader/jobs/:id', toolStatusLimiter, validate(jobIdParam), controller.status);
+router.post('/downloader/jobs/:id/cancel', toolStatusLimiter, validate(jobIdParam), controller.cancel);
 router.get('/downloader/jobs/:id/file', validate(jobIdParam), controller.file);
 
 module.exports = router;

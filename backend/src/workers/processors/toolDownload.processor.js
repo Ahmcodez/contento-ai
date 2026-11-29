@@ -10,6 +10,9 @@ const store = require('../../tools/downloader/jobStore');
 const { sanitizeFilename } = require('../../tools/downloader/filename');
 const { messageFor, GENERIC } = require('../../tools/downloader/messages');
 
+/** How often a running download checks whether the visitor cancelled it. */
+const CANCEL_POLL_MS = 1000;
+
 const MIME = { '.mp4': 'video/mp4', '.mp3': 'audio/mpeg' };
 
 /**
@@ -28,12 +31,26 @@ async function processToolDownload(job) {
   const workDir = path.join(config.storage.tmpPath, 'tool-downloads', id);
   const startedAt = Date.now();
 
+  // The visitor can press Cancel while this runs. The cancel is a flag in Redis; check it
+  // every second and stop yt-dlp when it appears.
+  const abortController = new AbortController();
+  const cancelWatcher = setInterval(() => {
+    store.isCancelled(id).then((cancelled) => cancelled && abortController.abort()).catch(() => {});
+  }, CANCEL_POLL_MS);
+
   try {
     const { filePath, ext } = await ytdlpRunner.downloadForTool(record.url, workDir, {
       mode: record.mode,
       maxHeight: record.maxHeight,
       maxBytes: settings.maxFilesizeBytes,
+      signal: abortController.signal,
     });
+
+    // Cancelled just as the file finished: don't publish it.
+    if (await store.isCancelled(id)) {
+      metrics.increment('tool_download_cancelled', { provider: record.provider });
+      return;
+    }
 
     const sizeBytes = fs.statSync(filePath).size;
     if (sizeBytes > settings.maxFilesizeBytes) {
@@ -45,7 +62,9 @@ async function processToolDownload(job) {
     const storageKey = `tool-downloads/${id}/file${ext}`;
     await getStorageDriver().saveFromPath(storageKey, filePath);
 
-    const expiresAt = Date.now() + settings.fileTtlSeconds * 1000;
+    // Cancelled while the file was being stored: let the sweeper remove it right away.
+    const wasCancelled = await store.isCancelled(id);
+    const expiresAt = wasCancelled ? Date.now() : Date.now() + settings.fileTtlSeconds * 1000;
     await store.update(id, {
       state: 'ready',
       storageKey,
@@ -59,11 +78,18 @@ async function processToolDownload(job) {
     metrics.increment('tool_download_ready', { provider: record.provider, mode: record.mode });
     logger.info({ provider: record.provider, mode: record.mode, sizeBytes, durationMs: Date.now() - startedAt }, 'public download ready');
   } catch (err) {
+    if (abortController.signal.aborted || err?.name === 'AbortError') {
+      // The visitor cancelled. The job already reads as cancelled; nothing to report.
+      metrics.increment('tool_download_cancelled', { provider: record.provider });
+      logger.info({ provider: record.provider }, 'public download cancelled');
+      return;
+    }
     const message = err instanceof ProviderError ? messageFor(err.reason) : GENERIC;
     await store.update(id, { state: 'failed', error: message });
     metrics.increment('tool_download_failed', { provider: record.provider, reason: err.reason || 'unknown' });
     logger.warn({ provider: record.provider, reason: err.reason, err: err.message }, 'public download failed');
   } finally {
+    clearInterval(cancelWatcher);
     fs.rmSync(workDir, { recursive: true, force: true });
     await store.removeActive(record.visitor, id).catch(() => {});
   }

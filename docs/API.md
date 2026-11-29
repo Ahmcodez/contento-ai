@@ -206,12 +206,18 @@ Open endpoints used by the free downloader on the home page and the `/video-down
 - Errors: as above, plus `422 INVALID_OPTION`, `429` (hourly download limit, or too many running at once), `503 BUSY` (queue full).
 
 ### `GET /api/v1/tools/downloader/jobs/:id`
-- Response `200`: `{ id, state: queued|downloading|ready|failed|expired, provider, title, optionLabel, filename, sizeBytes, expiresAt, error }`. Never includes the source URL or storage location. Polling is exempt from the general rate limit and has its own (120/min).
+- Response `200`: `{ id, state: queued|downloading|ready|failed|expired|cancelled, provider, title, optionLabel, filename, sizeBytes, expiresAt, error }`. Never includes the source URL or storage location. Polling is exempt from the general rate limit and has its own (120/min).
 - Errors: `404 DOWNLOAD_NOT_FOUND`.
+
+### `POST /api/v1/tools/downloader/jobs/:id/cancel`
+- No login: the job id is the credential, as for status and file. Shares the status rate limit.
+- Response `200`: the job's public view with `state: "cancelled"`. Cancelling twice is fine and returns the same.
+- Allowed while the job is `queued` or `downloading`. A running yt-dlp is killed within about a second, its temp folder removed, and the visitor's active-download slot is freed immediately.
+- Errors: `404 DOWNLOAD_NOT_FOUND`, `409 NOT_CANCELLABLE` (already `ready`, `failed` or `expired`).
 
 ### `GET /api/v1/tools/downloader/jobs/:id/file`
 - Streams the file as an attachment (`Content-Disposition`), with `Range` support, `Cache-Control: no-store`.
-- Errors: `404`, `409 NOT_READY`, `410 DOWNLOAD_EXPIRED` (files are deleted ~`TOOL_FILE_TTL_SECONDS` after they are made).
+- Errors: `404`, `409 NOT_READY`, `410 DOWNLOAD_CANCELLED`, `410 DOWNLOAD_EXPIRED` (files are deleted ~`TOOL_FILE_TTL_SECONDS` after they are made).
 
 ## Usage
 

@@ -310,7 +310,7 @@ const TOOL_OUTPUT_EXTENSIONS = new Set(['.mp4', '.mp3']);
  *  - `--` before the URL means a URL can never be read as an option.
  * Returns { filePath, ext } for the one real output file in outDir.
  */
-async function downloadForTool(url, outDir, { mode, maxHeight, maxBytes }) {
+async function downloadForTool(url, outDir, { mode, maxHeight, maxBytes, signal }) {
   if (mode !== 'video' && mode !== 'audio') throw new Error(`unknown download mode: ${mode}`);
   const height = Math.trunc(Number(maxHeight));
   if (mode === 'video' && !(height > 0)) throw new Error('maxHeight must be a positive number');
@@ -345,7 +345,7 @@ async function downloadForTool(url, outDir, { mode, maxHeight, maxBytes }) {
     url,
   ];
 
-  const { stdout, stderr } = await run(args, { timeoutMs: config.ytdlp.downloadTimeoutMs });
+  const { stdout, stderr } = await run(args, { timeoutMs: config.ytdlp.downloadTimeoutMs, signal });
   const reported = stdout.split('\n').map((l) => l.trim()).filter(Boolean).pop();
 
   const inOutDir = (p) => p && path.resolve(p).startsWith(`${path.resolve(outDir)}${path.sep}`);

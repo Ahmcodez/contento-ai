@@ -15,6 +15,11 @@ const status = asyncHandler(async (req, res) => {
   res.status(200).json(await downloader.getStatus(req.params.id));
 });
 
+const cancel = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json(await downloader.cancelDownload(req.params.id));
+});
+
 /** The file itself: opened by plain navigation (an <a href>), so no JSON, no auth header, only the unguessable id. */
 const file = asyncHandler(async (req, res) => {
   const result = await downloader.openFile(req.params.id, req.headers.range);
@@ -22,4 +27,4 @@ const file = asyncHandler(async (req, res) => {
   return sendMedia(req, res, result, { cache: 'no-store', disposition: result.disposition });
 });
 
-module.exports = { info, create, status, file };
+module.exports = { info, create, status, cancel, file };

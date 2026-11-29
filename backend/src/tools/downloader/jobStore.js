@@ -11,6 +11,7 @@ const JOB_PREFIX = 'tool:dl:';
 const ACTIVE_PREFIX = 'tool:active:';
 const EXPIRY_KEY = 'tool:expiry';
 const INFO_PREFIX = 'tool:info:';
+const CANCEL_PREFIX = 'tool:cancel:';
 
 const ID_PATTERN = /^[a-f0-9]{32}$/;
 const JOB_TTL_SECONDS = 6 * 3600; // upper bound; ready jobs are expired sooner by the sweeper
@@ -22,15 +23,32 @@ async function create(job) {
   return job;
 }
 
-async function get(id) {
+/** The stored record exactly as written, without the cancel overlay (used for read-modify-write). */
+async function getRaw(id) {
   if (!isValidId(id)) return null;
   const raw = await redis.get(`${JOB_PREFIX}${id}`);
   return raw ? JSON.parse(raw) : null;
 }
 
+/**
+ * A cancel is a separate flag, not a field in the record. The worker rewrites the record as it
+ * goes (read-modify-write), and a cancel stored inside it could be lost to one of those writes.
+ * A flag key can't be overwritten that way, so once it is set the job always reads as cancelled.
+ */
+async function isCancelled(id) {
+  if (!isValidId(id)) return false;
+  return (await redis.exists(`${CANCEL_PREFIX}${id}`)) === 1;
+}
+
+async function get(id) {
+  const job = await getRaw(id);
+  if (job && (await isCancelled(id))) return { ...job, state: 'cancelled' };
+  return job;
+}
+
 /** Read-modify-write: each job has exactly one writer at a time (the worker that owns it). */
 async function update(id, patch) {
-  const current = await get(id);
+  const current = await getRaw(id);
   if (!current) return null;
   const next = { ...current, ...patch };
   const ttl = await redis.ttl(`${JOB_PREFIX}${id}`);
@@ -40,6 +58,21 @@ async function update(id, patch) {
 
 async function remove(id) {
   await redis.del(`${JOB_PREFIX}${id}`);
+  await redis.del(`${CANCEL_PREFIX}${id}`);
+}
+
+/**
+ * Cancels a download that is still queued or running. Returns the job's state afterwards, or
+ * null if there is no such job. Anything already finished (ready, failed, expired) is left
+ * alone and reported with its own state, so the caller can say it's too late.
+ */
+async function requestCancel(id) {
+  const job = await get(id);
+  if (!job) return null;
+  if (job.state !== 'queued' && job.state !== 'downloading') return job.state;
+  await redis.set(`${CANCEL_PREFIX}${id}`, '1', 'EX', JOB_TTL_SECONDS);
+  await removeActive(job.visitor, id);
+  return 'cancelled';
 }
 
 // --- per-visitor active downloads (keyed by a hash of the IP, never the raw address)
@@ -84,6 +117,9 @@ module.exports = {
   isValidId,
   create,
   get,
+  getRaw,
+  isCancelled,
+  requestCancel,
   update,
   remove,
   addActive,

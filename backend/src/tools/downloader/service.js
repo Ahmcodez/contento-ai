@@ -173,6 +173,19 @@ function publicView(job) {
   };
 }
 
+/**
+ * Cancels a download that is queued or running. Cancelling twice is fine (a double click
+ * shouldn't turn into an error); one that already finished can't be cancelled.
+ */
+async function cancelDownload(id) {
+  const outcome = await store.requestCancel(id);
+  if (outcome === null) throw AppError.notFound('This download was not found. It may have expired.', 'DOWNLOAD_NOT_FOUND');
+  if (outcome !== 'cancelled') {
+    throw AppError.conflict('This download has already finished, so it can no longer be cancelled.', 'NOT_CANCELLABLE');
+  }
+  return publicView(await store.get(id));
+}
+
 async function getStatus(id) {
   const job = await store.get(id);
   if (!job) throw AppError.notFound('This download was not found. It may have expired.', 'DOWNLOAD_NOT_FOUND');
@@ -183,6 +196,7 @@ async function getStatus(id) {
 async function openFile(id, rangeHeader) {
   const job = await store.get(id);
   if (!job) throw AppError.notFound('This download was not found. It may have expired.', 'DOWNLOAD_NOT_FOUND');
+  if (job.state === 'cancelled') throw new AppError('DOWNLOAD_CANCELLED', 'This download was cancelled.', 410);
   if (job.state === 'expired') throw new AppError('DOWNLOAD_EXPIRED', 'This download has expired. Start it again to get a fresh file.', 410);
   if (job.state !== 'ready') throw AppError.conflict('This file isn\u2019t ready yet', 'NOT_READY');
   if (job.expiresAt && job.expiresAt <= Date.now()) {
@@ -211,6 +225,7 @@ module.exports = {
   getInfo,
   createDownload,
   getStatus,
+  cancelDownload,
   openFile,
   assertSupportedUrl,
   visitorKey,

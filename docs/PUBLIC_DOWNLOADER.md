@@ -35,12 +35,21 @@ POST /tools/downloader/jobs   -> checks, then queue `tool-download`  -> { id }
    worker: yt-dlp into a temp folder -> verify size (and sound) -> save to storage -> job ready
 GET  /tools/downloader/jobs/:id        -> state (page polls every 1.5 s)
 GET  /tools/downloader/jobs/:id/file   -> the file, as an attachment, with Range
+POST /tools/downloader/jobs/:id/cancel -> stops a queued/running download (the id is the credential)
    sweeper (in the worker): deletes expired files and orphaned temp folders every 5 minutes
 ```
 
 Job state is a Redis key (`tool:dl:<id>`) with a TTL; the expiry index is a sorted set; a
 visitor's running downloads are a set keyed by a hash of their IP. Nothing here touches Postgres.
 The API and worker must share storage (they do in `docker-compose.yml`, or use S3).
+
+**Cancelling.** A cancel is its own Redis key (`tool:cancel:<id>`), not a field in the job record,
+because the worker rewrites the record as it goes and a cancel stored inside it could be lost to
+one of those writes. `jobStore.get()` reports `cancelled` whenever the key exists. While a
+download runs the worker checks the key once a second and aborts yt-dlp (an `AbortSignal` passed
+to `execFile`); the temp folder is always removed. If a cancel lands just as the file finishes,
+the file is not published, and if it was already stored it is scheduled for immediate expiry so
+the next sweep deletes it. A cancelled job frees its slot in the visitor's active set at once.
 
 ## Limits and switches (`.env.example`)
 
