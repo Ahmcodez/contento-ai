@@ -1,3 +1,7 @@
+const fs = require('fs/promises');
+const path = require('path');
+const { cuesToAss } = require('./CaptionGenerator');
+const { measureDisplay, normalizeRotation, computeFraming, OUT_WIDTH, OUT_HEIGHT } = require('./framing');
 const { execFile } = require('child_process');
 const config = require('../config');
 
@@ -27,11 +31,11 @@ class MediaProcessorError extends Error {
   }
 }
 
-function run(binPath, args, { timeout = FFMPEG_TIMEOUT_MS } = {}) {
+function run(binPath, args, { timeout = FFMPEG_TIMEOUT_MS, cwd } = {}) {
   return new Promise((resolve, reject) => {
     // execFile never invokes a shell — args are passed as an array, so
     // there is no string for a crafted value to break out of.
-    execFile(binPath, args, { timeout, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(binPath, args, { timeout, cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         if (err.code === 'ENOENT') {
           return reject(
@@ -52,14 +56,17 @@ function run(binPath, args, { timeout = FFMPEG_TIMEOUT_MS } = {}) {
 }
 
 /**
- * Probes a video file and returns { durationSeconds, codec, width, height }.
+ * Probes a video file and returns { durationSeconds, codec, width, height, hasAudio } plus how
+ * the picture is really shown: { rotation, sampleAspectRatio, displayWidth, displayHeight }.
+ * width/height are the stored size; display* have the rotation flag and non-square pixels
+ * applied (a phone video stored 1920x1080 with a 90 degree flag is displayed 1080x1920).
  * All inputs are absolute file paths already resolved by StorageDriver —
  * never a client-supplied string.
  */
 async function probe(absoluteFilePath) {
   const args = [
     '-v', 'error',
-    '-show_entries', 'format=duration:stream=codec_name,width,height,codec_type',
+    '-show_entries', 'format=duration:stream=codec_name,width,height,codec_type,sample_aspect_ratio:stream_side_data=rotation:stream_tags=rotate',
     '-of', 'json',
     absoluteFilePath,
   ];
@@ -67,11 +74,26 @@ async function probe(absoluteFilePath) {
   const parsed = JSON.parse(stdout);
   const videoStream = (parsed.streams || []).find((s) => s.codec_type === 'video');
   const hasAudio = (parsed.streams || []).some((s) => s.codec_type === 'audio');
+
+  // Rotation lives in the display-matrix side data (new files) or a "rotate" tag (old ones).
+  const sideRotation = (videoStream?.side_data_list || []).find((d) => d.rotation !== undefined)?.rotation;
+  const rotation = normalizeRotation(sideRotation !== undefined ? sideRotation : videoStream?.tags?.rotate);
+  const display = measureDisplay({
+    width: videoStream?.width,
+    height: videoStream?.height,
+    rotation,
+    sampleAspectRatio: videoStream?.sample_aspect_ratio,
+  });
+
   return {
     durationSeconds: parsed.format?.duration ? Number(parsed.format.duration) : null,
     codec: videoStream?.codec_name || null,
     width: videoStream?.width || null,
     height: videoStream?.height || null,
+    rotation,
+    sampleAspectRatio: videoStream?.sample_aspect_ratio || null,
+    displayWidth: display?.displayWidth || null,
+    displayHeight: display?.displayHeight || null,
     hasAudio,
   };
 }
@@ -97,48 +119,111 @@ async function extractAudio(inputPath, outputPath) {
 }
 
 /**
- * Cuts a clip [startMs, endMs) from the source video and reframes to
- * 9:16 via center-crop (deterministic — see docs/PIPELINE.md §3.8 for the
- * broader captioning/reframing note). If subtitlePath is given, captions
- * are burned in via FFmpeg's subtitles filter using the same crop/scale
- * pass (one encode, not two).
+ * The ffmpeg filter graph for one clip. Pure (no ffmpeg run), so the exact graph is testable.
+ *
+ * 'fit' keeps the whole picture: it is scaled to the largest size that fits the 1080x1920
+ * frame and centred. Space left above and below is filled with a blurred copy of the same
+ * video (or black), the layout the big clipping tools use for landscape sources. A picture
+ * that already fills the frame (a 9:16 source) skips the background entirely.
+ * 'fill' is the old centre crop, kept as an option (CLIP_FRAMING=fill).
+ *
+ * Returns { filter, label } for use with -filter_complex / -map.
  */
-async function renderVerticalClip(inputPath, outputPath, { startMs, endMs, subtitlePath } = {}) {
+function buildClipFilter(framing, { assPath, background = 'blur' } = {}) {
+  const W = OUT_WIDTH;
+  const H = OUT_HEIGHT;
+  const steps = [];
+
+  if (framing.mode === 'fill') {
+    steps.push(`[0:v]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=${W}:${H},setsar=1[v0]`);
+  } else if (framing.fillsFrame) {
+    steps.push(`[0:v]scale=${W}:${H},setsar=1[v0]`);
+  } else if (background === 'black') {
+    steps.push(`[0:v]scale=${framing.scaledWidth}:${framing.scaledHeight},setsar=1,pad=${W}:${H}:${framing.x}:${framing.y}:black[v0]`);
+  } else {
+    // The blur is made at a quarter of the size and scaled back up: same look, a fraction of the cost.
+    steps.push(
+      '[0:v]split=2[bgsrc][fgsrc]',
+      `[bgsrc]scale=${W / 4}:${H / 4}:force_original_aspect_ratio=increase,crop=${W / 4}:${H / 4},gblur=sigma=6,scale=${W}:${H},setsar=1[bg]`,
+      `[fgsrc]scale=${framing.scaledWidth}:${framing.scaledHeight},setsar=1[fg]`,
+      `[bg][fg]overlay=${framing.x}:${framing.y}[v0]`,
+    );
+  }
+
+  let last = 'v0';
+  if (assPath) {
+    // The ASS file carries its own style and position (see CaptionGenerator.cuesToAss). It is
+    // referred to by a plain file name and ffmpeg is run in its folder (see renderVerticalClip),
+    // so no path ever has to be escaped for the filter syntax (colons, quotes and backslashes
+    // in a path, as on Windows, broke that).
+    steps.push(`[${last}]subtitles='${assPath}'[v1]`);
+    last = 'v1';
+  }
+  steps.push(`[${last}]format=yuv420p[out]`);
+  return { filter: steps.join(';'), label: '[out]' };
+}
+
+/**
+ * Cuts a clip [startMs, endMs) from the source video and lays it out in a 1080x1920 frame.
+ * The source's real displayed size (rotation and pixel shape included) is measured first, so
+ * the placement is computed from the actual picture, and by default nothing is cropped
+ * (see framing.js). Captions, if given, are burned in during the same encode.
+ */
+async function renderVerticalClip(inputPath, outputPath, { startMs, endMs, cues, framing: framingMode, background } = {}) {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
     throw new Error('Invalid clip bounds');
   }
   const startSeconds = (startMs / 1000).toFixed(3);
   const durationSeconds = ((endMs - startMs) / 1000).toFixed(3);
 
-  const cropScale = "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920";
-  const videoFilter = subtitlePath
-    ? `${cropScale},subtitles='${escapeForFilterPath(subtitlePath)}'`
-    : cropScale;
+  const source = await probe(inputPath);
+  const display = measureDisplay({
+    width: source.width,
+    height: source.height,
+    rotation: source.rotation,
+    sampleAspectRatio: source.sampleAspectRatio,
+  });
+  if (!display) {
+    throw new MediaProcessorError('Could not read the size of the source video', { retryable: false, reason: 'unknown_dimensions' });
+  }
+  const framing = computeFraming(display, { mode: framingMode || config.ffmpeg.framing });
+
+  // Captions are written here, after the framing is known, so they can be placed in the free
+  // band under a fitted picture instead of over it.
+  const absInput = path.resolve(inputPath);
+  const absOutput = path.resolve(outputPath);
+  let assFile;
+  let assName;
+  if (cues && cues.length > 0) {
+    assName = `captions-${process.pid}-${Date.now()}.ass`;
+    assFile = path.join(path.dirname(absOutput), assName);
+    await fs.writeFile(assFile, cuesToAss(cues, { width: OUT_WIDTH, height: OUT_HEIGHT, marginV: framing.captionMarginV }), 'utf-8');
+  }
+  const { filter, label } = buildClipFilter(framing, { assPath: assName, background: background || config.ffmpeg.fitBackground });
 
   const args = [
     '-y',
     '-ss', startSeconds,
-    '-i', inputPath,
+    '-i', absInput,
     '-t', durationSeconds,
-    '-vf', videoFilter,
+    '-filter_complex', filter,
+    '-map', label,
+    '-map', '0:a?',
     '-c:v', 'libx264',
     '-preset', config.ffmpeg.preset,
     '-crf', String(config.ffmpeg.crf),
     '-c:a', 'aac',
-    outputPath,
+    absOutput,
   ];
-  await run(config.ffmpeg.ffmpegPath, args);
-  return outputPath;
-}
-
-/**
- * The subtitles filter parses its path argument through its own
- * mini-syntax where ':' and other characters are significant — this
- * escapes it defensively. The path itself is always a server-generated
- * temp file path (never client input), but escaping is cheap insurance.
- */
-function escapeForFilterPath(filterPath) {
-  return filterPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  // Run next to the caption file so it can be named without a path. A relative ffmpeg path is
+  // made absolute first, since the working directory is about to change.
+  const ffmpegBin = config.ffmpeg.ffmpegPath.includes(path.sep) ? path.resolve(config.ffmpeg.ffmpegPath) : config.ffmpeg.ffmpegPath;
+  try {
+    await run(ffmpegBin, args, assFile ? { cwd: path.dirname(assFile) } : {});
+  } finally {
+    if (assFile) await fs.rm(assFile, { force: true }).catch(() => {});
+  }
+  return { outputPath, framing, display };
 }
 
 /**
@@ -167,7 +252,6 @@ async function generateThumbnail(inputPath, outputPath, { atSeconds = 0 } = {}) 
  * code alone as proof of a valid output).
  */
 async function validateOutput(outputPath) {
-  const fs = require('fs/promises');
   let stat;
   try {
     stat = await fs.stat(outputPath);
@@ -214,6 +298,7 @@ module.exports = {
   extractAudio,
   compressAudioForUpload,
   renderVerticalClip,
+  buildClipFilter,
   generateThumbnail,
   validateOutput,
   MediaProcessorError,

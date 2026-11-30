@@ -37,7 +37,7 @@ async function renderClip({ mediaAsset, transcriptSegments, clipCandidate }) {
     await mediaProcessor.renderVerticalClip(sourcePath, renderedPath, {
       startMs: clipCandidate.start_ms,
       endMs: clipCandidate.end_ms,
-      subtitlePath: cues.length > 0 ? srtPath : undefined,
+      cues,
     });
     const validated = await mediaProcessor.validateOutput(renderedPath);
 

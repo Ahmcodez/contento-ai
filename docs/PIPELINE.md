@@ -161,12 +161,27 @@ percentage estimate.
 ### 3.8 RENDERING_CLIPS → CLIPS_RENDERED
 - `clip.render` job — **fanned out**, one sub-job per clip candidate that
   survived scoring (parallelizable, bounded by `MAX_CLIPS_PER_VIDEO` and
-  worker concurrency). FFmpeg cuts the segment, reframes to 9:16
-  (deterministic crop/pad strategy — see ADR on captions/reframing
-  approach, to be written at implementation time once a specific
-  face-tracking-vs-center-crop decision is made), burns in captions from
-  the transcript segments covering that time range, generates a
-  thumbnail. Output persisted as `GeneratedClip` rows.
+  worker concurrency). FFmpeg cuts the segment, lays it out in a 1080x1920
+  frame (see **Framing** below), burns in captions from the transcript
+  segments covering that time range, generates a thumbnail. Output
+  persisted as `GeneratedClip` rows.
+- **Framing** (`src/media/framing.js`, `MediaProcessor.renderVerticalClip`):
+  the source is measured first — stored width/height, the rotation flag
+  and the pixel shape (`ffprobe`), giving the size it is really *shown* at
+  (a phone video stored 1920x1080 with a 90° flag is 1080x1920; 720x480
+  with 32:27 pixels is 853x480). By default (`CLIP_FRAMING=fit`) **nothing is
+  cropped**: the whole picture is scaled to the largest size that fits the
+  frame and centred (a 16:9 source becomes 1080x608 at y=656), and the
+  space above and below is filled with a blurred copy of the same video
+  (`CLIP_FIT_BACKGROUND=blur`, or `black`). A source already at 9:16 (within
+  4 px) fills the frame and skips the background. `CLIP_FRAMING=fill` is the
+  old centre crop (it keeps only the middle ~32% of a landscape video).
+  Captions are an ASS file in real 1080x1920 pixels (`cuesToAss`); under a
+  fitted picture they sit in the free band below it, otherwise in the lower
+  safe area. ffmpeg is run in the caption file's folder and names it by
+  plain filename, so odd characters in a temp path can't break the filter.
+  Tests (`clipFramingRender.test.js`) draw a coloured bar on all four edges
+  of sources of many shapes, render, and check the pixels.
 - **Idempotency**: each render job's output path is deterministic
   (`{jobId}/clips/{clipCandidateId}.mp4`); a retried render job overwrites
   the same path rather than accumulating orphaned files.

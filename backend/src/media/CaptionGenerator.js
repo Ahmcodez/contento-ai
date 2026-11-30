@@ -123,6 +123,50 @@ function cuesToSrt(cues) {
     .join('\n');
 }
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** ASS timestamps are H:MM:SS.cc (centiseconds). */
+function msToAssTimestamp(ms) {
+  const totalCs = Math.max(0, Math.round(ms / 10));
+  const cs = totalCs % 100;
+  const totalSeconds = Math.floor(totalCs / 100);
+  return `${Math.floor(totalSeconds / 3600)}:${pad2(Math.floor((totalSeconds % 3600) / 60))}:${pad2(totalSeconds % 60)}.${pad2(cs)}`;
+}
+
+/** Braces start ASS override tags and backslashes are escapes; caption text must contain neither. */
+function escapeAssText(text) {
+  return String(text).replace(/\\/g, '/').replace(/[{}]/g, '').replace(/\r?\n/g, ' ');
+}
+
+/**
+ * Renders cues to an ASS script for burning in. ASS (unlike SRT) lets the script declare its own
+ * coordinate space, so here sizes and margins are real pixels of the 1080x1920 frame. With SRT,
+ * ffmpeg converts to a 384x288 space and every number in force_style had to be scaled by hand.
+ * `marginV` is the distance from the bottom of the frame to the bottom of the caption.
+ */
+function cuesToAss(cues, { width = 1080, height = 1920, fontName = config.captions.font, fontSize = config.captions.fontSize, marginV = 300, marginH = 70 } = {}) {
+  const header = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    'WrapStyle: 0',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    // white text, black outline, no shadow, bottom-centre (Alignment 2)
+    `Style: Default,${String(fontName).replace(/,/g, ' ')},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,0,2,${marginH},${marginH},${Math.round(marginV)},1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  const events = cues.map(
+    (cue) => `Dialogue: 0,${msToAssTimestamp(cue.startMs)},${msToAssTimestamp(cue.endMs)},Default,,0,0,0,,${cue.lines.map(escapeAssText).join('\\N')}`,
+  );
+  return `${[...header, ...events].join('\n')}\n`;
+}
+
 /**
  * Style presets — the caption *content/timing* system above is
  * style-independent; this is the seam for later supporting multiple
@@ -138,4 +182,4 @@ const CAPTION_STYLES = {
   }),
 };
 
-module.exports = { wrapCaptionText, buildCaptionCues, buildWordLevelCues, cuesToSrt, msToSrtTimestamp, CAPTION_STYLES };
+module.exports = { wrapCaptionText, buildCaptionCues, buildWordLevelCues, cuesToSrt, cuesToAss, msToSrtTimestamp, msToAssTimestamp, CAPTION_STYLES };

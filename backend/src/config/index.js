@@ -158,7 +158,8 @@ const envSchema = z.object({
   CLIP_MAX_DURATION_SECONDS: z.coerce.number().int().positive().default(90),
 
   CAPTION_FONT: z.string().default('Arial'),
-  CAPTION_FONT_SIZE: z.coerce.number().int().positive().default(48),
+  // In pixels of the 1080x1920 clip frame.
+  CAPTION_FONT_SIZE: z.coerce.number().int().positive().default(72),
   CAPTION_MAX_CHARS_PER_LINE: z.coerce.number().int().positive().default(28),
   CAPTION_MAX_LINES: z.coerce.number().int().positive().default(2),
   CAPTION_SAFE_MARGIN_PERCENT: z.coerce.number().min(0).max(0.4).default(0.08),
@@ -185,6 +186,12 @@ const envSchema = z.object({
   // measured sweet spot, not a guess.
   FFMPEG_PRESET: z.string().default('veryfast'),
   FFMPEG_CRF: z.coerce.number().int().min(0).max(51).default(23),
+  // How a clip is laid out in the vertical frame. 'fit' keeps the whole picture (centred, the
+  // empty space filled); 'fill' is the old centre crop, which cuts away the sides of a
+  // landscape video.
+  CLIP_FRAMING: z.enum(['fit', 'fill']).default('fit'),
+  // What fills the space around a 'fit' picture: a blurred copy of the video, or plain black.
+  CLIP_FIT_BACKGROUND: z.enum(['blur', 'black']).default('blur'),
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
@@ -428,6 +435,8 @@ function loadConfig() {
       timeoutMs: env.FFMPEG_TIMEOUT_MS,
       preset: env.FFMPEG_PRESET,
       crf: env.FFMPEG_CRF,
+      framing: env.CLIP_FRAMING,
+      fitBackground: env.CLIP_FIT_BACKGROUND,
     },
 
     ytdlp: {
