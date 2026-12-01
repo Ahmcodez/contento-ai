@@ -21,8 +21,8 @@ const ARRAY_FIELDS = ['topics', ...CATEGORY_FIELDS];
 
 // Ask for more proposals than clips wanted, so the selection step has real choice
 // (overlaps and weak candidates get dropped) without a second pass over the transcript.
-const PROPOSAL_OVERSHOOT = 1.6;
-const MAX_PROPOSALS_PER_CHUNK = 24;
+const PROPOSAL_OVERSHOOT = 2;
+const MAX_PROPOSALS_PER_CHUNK = 30;
 // Per-category cap in the prompt: keeps the output short (output tokens cost more than
 // input) and keeps the later prompts that quote these lists small.
 const MAX_ITEMS_PER_CATEGORY = 5;
@@ -73,6 +73,13 @@ function resolveProposals(rawClips, lines) {
       summary: clip.summary,
       reason: clip.reason,
       topic: clip.topic,
+      hookStrength: clip.hookStrength,
+      emotion: clip.emotion,
+      curiosity: clip.curiosity,
+      standalone: clip.standalone,
+      value: clip.value,
+      shareability: clip.shareability,
+      hookType: clip.hookType,
       score: clip.score,
     });
   }
@@ -112,7 +119,7 @@ async function analyzeTranscript({ provider, transcript, userId, processingJobId
       systemPrompt: UNTRUSTED_TRANSCRIPT_SYSTEM_PROMPT,
       jsonSchema: CONTENT_ANALYSIS_JSON_SCHEMA,
       zodSchema: contentAnalysisSchema,
-      maxTokens: 6144,
+      maxTokens: 8192,
       userId,
       processingJobId,
     });

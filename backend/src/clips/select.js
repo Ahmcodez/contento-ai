@@ -109,6 +109,17 @@ function proposalToCandidate(proposal, lines, { durationMs }) {
     .map((l) => l.text)
     .join(' ');
 
+  // Longest silence between lines inside the clip: dead air loses viewers (see scoring.js).
+  let maxGapMs = 0;
+  for (let i = startIdx; i < endIdx; i += 1) {
+    maxGapMs = Math.max(maxGapMs, lines[i + 1].startMs - lines[i].endMs);
+  }
+
+  const rubric = {};
+  for (const key of ['hookStrength', 'emotion', 'curiosity', 'standalone', 'value', 'shareability']) {
+    if (Number.isFinite(proposal[key])) rubric[key] = proposal[key];
+  }
+
   const candidate = {
     startMs: Math.round(startMs),
     endMs: Math.round(endMs),
@@ -118,6 +129,9 @@ function proposalToCandidate(proposal, lines, { durationMs }) {
     reason: proposal.reason?.slice(0, 500),
     topic: proposal.topic?.slice(0, 200),
     aiScore: proposal.score,
+    rubric: Object.keys(rubric).length > 0 ? rubric : undefined,
+    hookType: proposal.hookType?.slice(0, 40),
+    maxGapMs,
     text,
     // Starting on the hook's own word is a clean start by design, not a mid-sentence cut.
     startsOnBoundary: spokenAtMs !== null || startMs === lines[startIdx].startMs,
@@ -139,13 +153,23 @@ const overlaps = (a, b) => a.startMs < b.endMs && b.startMs < a.endMs;
  * video: the timeline is cut into `count` equal slices and the best clip in each slice
  * is taken first, so a long video is broken up across its length instead of piling up
  * wherever the model found the most hooks. Remaining places go to the best leftovers.
- * Candidates under the quality floor are never used, so asking for 8 clips from a video
- * with 5 good ones returns 5 rather than padding with weak ones.
+ *
+ * Spreading must never beat quality, so a slice only gets its own pick if that clip is among
+ * the strongest overall (the top 1.5x of what was asked for). A weak clip is not taken just
+ * because its stretch of the video had nothing better.
+ *
+ * Candidates are dropped if the combined score is under the floor, or if the model itself
+ * rated the clip poorly (its own estimate under CLIP_MIN_AI_SCORE), so asking for 8 clips from
+ * a video with 5 good ones returns 5 rather than padding with weak ones.
  */
 function selectClips(candidates, { count, durationMs }) {
   const floor = config.limits.clipMinFinalScore;
+  const aiFloor = config.limits.clipMinAiScore;
   const target = Math.min(count, config.limits.maxClipsPerVideo);
-  const pool = candidates.filter((c) => c.finalScore >= floor).sort((a, b) => b.finalScore - a.finalScore);
+  const pool = candidates
+    .filter((c) => c.finalScore >= floor && (c.scoreBreakdown?.aiEstimate ?? 100) >= aiFloor)
+    .sort((a, b) => b.finalScore - a.finalScore);
+  const strongCutoff = pool.length > 0 ? pool[Math.min(pool.length, Math.ceil(target * 1.5)) - 1].finalScore : 0;
 
   const chosen = [];
   const canTake = (c) => !chosen.some((picked) => overlaps(picked, c));
@@ -157,7 +181,7 @@ function selectClips(candidates, { count, durationMs }) {
       const to = from + slice;
       const best = pool.find((c) => {
         const mid = (c.startMs + c.endMs) / 2;
-        return mid >= from && mid < to && canTake(c);
+        return mid >= from && mid < to && c.finalScore >= strongCutoff && canTake(c);
       });
       if (best) chosen.push(best);
     }

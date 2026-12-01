@@ -41,7 +41,7 @@ async function proposeClips({ provider, lines, requestedClipCount, userId, proce
       systemPrompt: UNTRUSTED_TRANSCRIPT_SYSTEM_PROMPT,
       jsonSchema: CLIP_PROPOSALS_JSON_SCHEMA,
       zodSchema: clipProposalsSchema,
-      maxTokens: 3072,
+      maxTokens: 4096,
       userId,
       processingJobId,
     });

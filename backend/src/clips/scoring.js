@@ -13,13 +13,76 @@ const config = require('../config');
  * to iterate in code review, not runtime config.
  */
 const WEIGHTS = {
-  durationFit: 0.15,
-  contextIndependence: 0.15,
-  sentenceBoundary: 0.15,
-  aiEstimate: 0.35,
-  hookPresence: 0.1,
-  conclusionPresence: 0.1,
+  aiEstimate: 0.38,
+  hookPresence: 0.12,
+  pacing: 0.15,
+  durationFit: 0.1,
+  contextIndependence: 0.1,
+  sentenceBoundary: 0.1,
+  conclusionPresence: 0.05,
 };
+
+/**
+ * How the model's separate 1-10 ratings combine into one 0-100 estimate. The hook counts most
+ * because a stranger decides in the first seconds, then the open-question-with-payoff, then
+ * whether it stands alone. Ratings the model left out are skipped and the rest re-weighted.
+ */
+const RUBRIC_WEIGHTS = {
+  hookStrength: 0.3,
+  curiosity: 0.2,
+  emotion: 0.15,
+  standalone: 0.15,
+  value: 0.1,
+  shareability: 0.1,
+};
+
+// A clip whose hook the model itself rated this low can't be great, whatever else is good.
+const WEAK_HOOK_RATING = 3;
+const WEAK_HOOK_CAP = 50;
+
+/**
+ * Turns the rubric (1-10 each) into a 0-100 estimate, or null if the model gave none.
+ * 1 maps to 0 and 10 to 100, so an ordinary "5" lands in the middle and only genuinely
+ * strong clips reach the top. A weak hook caps the result.
+ */
+function scoreRubric(ratings = {}) {
+  let weighted = 0;
+  let totalWeight = 0;
+  for (const [key, weight] of Object.entries(RUBRIC_WEIGHTS)) {
+    const value = Number(ratings[key]);
+    if (!Number.isFinite(value)) continue;
+    weighted += ((clamp(value, 1, 10) - 1) / 9) * 100 * weight;
+    totalWeight += weight;
+  }
+  if (totalWeight === 0) return null;
+  let score = weighted / totalWeight;
+  if (Number(ratings.hookStrength) <= WEAK_HOOK_RATING) score = Math.min(score, WEAK_HOOK_CAP);
+  return Math.round(score * 100) / 100;
+}
+
+// Spoken pace that holds attention: roughly 2-3.8 words a second. Slower drags; much faster
+// loses people. Measured from the transcript, so it is a real signal, not a guess.
+const PACE_FULL_MARKS = [2.0, 3.8];
+const DEAD_AIR_MS = 1500; // a silence longer than this inside a clip reads as dead air
+
+/**
+ * Scores how a clip sounds: speaking pace and silence. A clip with long pauses or a mumbling
+ * pace loses viewers however good the idea is.
+ */
+function scorePacing({ text, durationMs, maxGapMs = 0 }) {
+  const seconds = durationMs / 1000;
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
+  if (!(seconds > 0) || words === 0) return 50;
+
+  const wps = words / seconds;
+  const [low, high] = PACE_FULL_MARKS;
+  let score = 100;
+  if (wps < low) score = Math.max(30, 100 - ((low - wps) / low) * 140);
+  else if (wps > high) score = Math.max(60, 100 - (wps - high) * 25);
+
+  if (maxGapMs > DEAD_AIR_MS) score -= Math.min(40, ((maxGapMs - DEAD_AIR_MS) / 100) * 4);
+  return Math.round(Math.max(0, score) * 100) / 100;
+}
 
 /**
  * Scores how close a clip's duration is to the ideal range — full marks
@@ -133,18 +196,28 @@ function scoreClipCandidate(candidate) {
       startsOnBoundary: candidate.startsOnBoundary ?? true,
       endsOnBoundary: candidate.endsOnBoundary ?? true,
     }),
-    aiEstimate: clamp(candidate.aiScore ?? 60, 0, 100),
+    // The rubric when the model gave one; otherwise the old single estimate (stored analyses).
+    aiEstimate: aiEstimate(candidate),
     hookPresence: scoreHookPresence(candidate.hook),
     conclusionPresence: scoreConclusionPresence(candidate.text || ''),
+    pacing: scorePacing({ text: candidate.text, durationMs, maxGapMs: candidate.maxGapMs }),
   };
+  // Not part of the weighted sum: kept so "why this score" can show what the model said.
+  if (candidate.rubric) breakdown.aiRubric = { ...candidate.rubric };
 
   const finalScore = Object.keys(WEIGHTS).reduce((sum, key) => sum + breakdown[key] * WEIGHTS[key], 0);
 
   return { finalScore: Math.round(finalScore * 100) / 100, breakdown };
 }
 
+function aiEstimate(candidate) {
+  const fromRubric = scoreRubric(candidate.rubric);
+  if (fromRubric !== null) return fromRubric;
+  return clamp(candidate.aiScore ?? 60, 0, 100);
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-module.exports = { scoreClipCandidate, WEIGHTS };
+module.exports = { scoreClipCandidate, scoreRubric, scorePacing, WEIGHTS, RUBRIC_WEIGHTS };

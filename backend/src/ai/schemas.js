@@ -16,6 +16,11 @@ const timestampedItem = z.object({
  * spoken, endLine is where that topic's explanation finishes. The hook text is
  * required (see the note on clipCandidatesSchema.hook for why).
  */
+// The model rates each clip 1-10 on separate questions instead of giving one 0-100 number
+// (a single number comes back as "85" for everything). All optional so older stored analyses
+// and answers that leave one out still parse; src/clips/scoring.js turns them into one score.
+const rubricRating = z.number().min(1).max(10).optional();
+
 const clipProposalSchema = z.object({
   startLine: z.number().int().nonnegative(),
   endLine: z.number().int().nonnegative().optional(),
@@ -24,6 +29,14 @@ const clipProposalSchema = z.object({
   summary: z.string().max(1000).optional(),
   reason: z.string().max(500).optional(),
   topic: z.string().max(200).optional(),
+  hookStrength: rubricRating,
+  emotion: rubricRating,
+  curiosity: rubricRating,
+  standalone: rubricRating,
+  value: rubricRating,
+  shareability: rubricRating,
+  hookType: z.string().max(40).optional(),
+  // The old single 0-100 estimate; still read if present, never asked for any more.
   score: z.number().min(0).max(100).optional(),
 });
 
@@ -78,9 +91,15 @@ const CONTENT_ANALYSIS_JSON_SCHEMA = {
           summary: { type: 'string' },
           reason: { type: 'string' },
           topic: { type: 'string' },
-          score: { type: 'number' },
+          hookStrength: { type: 'number' },
+          emotion: { type: 'number' },
+          curiosity: { type: 'number' },
+          standalone: { type: 'number' },
+          value: { type: 'number' },
+          shareability: { type: 'number' },
+          hookType: { type: 'string' },
         },
-        required: ['startLine', 'endLine', 'hook', 'title'],
+        required: ['startLine', 'endLine', 'hook', 'title', 'hookStrength', 'emotion', 'curiosity', 'standalone', 'value', 'shareability', 'hookType'],
       },
     },
   },

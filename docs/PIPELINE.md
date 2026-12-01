@@ -128,11 +128,31 @@ percentage estimate.
   - ends it where the explanation ends, borrowing a line or two to finish a
     sentence, extending a too-short span (never across a >4 s gap) and trimming a
     too-long one back to a sentence end within `CLIP_MAX_DURATION_SECONDS`;
-  - scores each clip, drops any under `CLIP_MIN_FINAL_SCORE`, never keeps
-    overlapping clips, and picks exactly the **number the user asked for**
-    (`processing_jobs.requested_clip_count`, default `DEFAULT_CLIPS_PER_VIDEO`,
-    max `MAX_CLIPS_PER_VIDEO`), taking the best clip in each equal slice of the
-    timeline first so the picks are spread across the whole video.
+  - scores each clip (see **Scoring for engagement** below), drops any under
+    `CLIP_MIN_FINAL_SCORE` or whose own model rating is under
+    `CLIP_MIN_AI_SCORE`, never keeps overlapping clips, and picks exactly the
+    **number the user asked for** (`processing_jobs.requested_clip_count`, default
+    `DEFAULT_CLIPS_PER_VIDEO`, max `MAX_CLIPS_PER_VIDEO`), taking the best clip in
+    each equal slice of the timeline first so the picks are spread across the
+    whole video. Spread never beats quality: a slice only gets its own pick if that
+    clip is in the top 1.5x of what was asked for, so a weak clip is not chosen
+    just because its stretch of the video had nothing better.
+  - **Scoring for engagement.** The model no longer returns one 0-100 number (which
+    came back as ~85 for everything). It rates every clip 1-10 on six separate
+    questions: `hookStrength`, `emotion`, `curiosity` (open question + payoff inside
+    the clip), `standalone`, `value`, `shareability` (the prompt says what 5, 7 and
+    9-10 mean and tells it to use the full range), plus a `hookType`.
+    `scoring.scoreRubric` maps 1->0 and 10->100 and weights them (hook 30%, curiosity
+    20%, emotion 15%, standalone 15%, value 10%, shareability 10%); a hook rated 3 or
+    lower caps the clip at 50. That is the `aiEstimate` (38% of the final score). The
+    rest is measured in code: hook wording, **pacing** (words per second from the
+    transcript, ideal ~2-3.8; and the longest silence inside the clip, "dead air"),
+    duration fit, sentence boundaries, context independence, conclusion. The model's
+    ratings are kept in `score_breakdown.aiRubric`. Proposals ask for 2x the clips
+    wanted (cap 30 per call) so there is real choice. Stored analyses that only have
+    the old `score` still work. These weights and thresholds are *unvalidated against
+    real viewing data*: tune them from a real-key run (`CLIPS_FOUND` metadata and
+    `score_breakdown`).
   If analysis left no proposals (e.g. an analysis stored before this existed) the
   stage falls back to asking the model for proposals, one call per chunk. This is
   §7's "AI proposes, code validates" pattern with the model answering in line ids,

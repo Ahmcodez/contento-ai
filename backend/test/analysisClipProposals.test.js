@@ -31,7 +31,8 @@ describe('proposalQuota', () => {
   });
 
   it('is capped so one call cannot be asked for an unreasonable number', () => {
-    expect(proposalQuota({ requestedClipCount: 20, chunkDurationMs: 1, totalDurationMs: 1 })).toBeLessThanOrEqual(24);
+    // 20 clips x the overshoot would be 40 proposals from one chunk; the cap keeps a call bounded.
+    expect(proposalQuota({ requestedClipCount: 20, chunkDurationMs: 1, totalDurationMs: 1 })).toBe(30);
   });
 });
 
@@ -59,7 +60,7 @@ describe('analyzeTranscript', () => {
     expect(call.prompt).toContain('[0] Segment number 0');
     expect(call.prompt).toContain('[29] Segment number 29');
     expect(call.prompt).toMatch(/-- \d+:\d{2} --/); // 30 segments x 6s = 3 minutes, so markers appear
-    expect(call.prompt).toMatch(/up to 5 short-form clips/); // ceil(3 x 1.6)
+    expect(call.prompt).toMatch(/up to 6 short-form clips/); // ceil(3 x 2): twice as many proposals as clips wanted
   });
 
   it('turns the line ids the model answers with into the real timestamps of those lines', async () => {

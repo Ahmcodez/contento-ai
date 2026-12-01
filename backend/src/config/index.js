@@ -152,6 +152,9 @@ const envSchema = z.object({
   // Clips scoring under this (0-100, see src/clips/scoring.js) are never made, even if that
   // means fewer than the number asked for: padding with weak clips is worse than fewer good ones.
   CLIP_MIN_FINAL_SCORE: z.coerce.number().min(0).max(100).default(30),
+  // The model's own rating of a clip (from its 1-10 questions, 0-100 here). Under this the clip is
+  // never made: the other signals are generous, so this is what keeps genuinely weak clips out.
+  CLIP_MIN_AI_SCORE: z.coerce.number().min(0).max(100).default(35),
   // How long a clip playback link stays valid after the app asks for one. The app asks again when it expires.
   PLAYBACK_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   CLIP_MIN_DURATION_SECONDS: z.coerce.number().int().positive().default(15),
@@ -409,6 +412,7 @@ function loadConfig() {
       maxGeneratedContentTypes: env.MAX_GENERATED_CONTENT_TYPES,
       aiRetryAttempts: env.AI_RETRY_ATTEMPTS,
       clipMinFinalScore: env.CLIP_MIN_FINAL_SCORE,
+      clipMinAiScore: env.CLIP_MIN_AI_SCORE,
       clipMinDurationSeconds: env.CLIP_MIN_DURATION_SECONDS,
       clipMaxDurationSeconds: env.CLIP_MAX_DURATION_SECONDS,
     },
