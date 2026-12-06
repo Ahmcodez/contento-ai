@@ -50,10 +50,13 @@ const toolInfoLimiter = makeLimiter({ windowMs: 60 * 1000, max: () => toolSettin
 const toolDownloadLimiter = makeLimiter({ windowMs: 60 * 60 * 1000, max: () => toolSettings().downloadsPerHourPerIp, prefix: 'rl:tool-dl:' });
 const toolStatusLimiter = makeLimiter({ windowMs: 60 * 1000, max: 120, prefix: 'rl:tool-status:' });
 
+// Admin endpoints: generous for a person clicking around, far too slow for guessing a key.
+const adminLimiter = makeLimiter({ windowMs: 60 * 1000, max: 120, prefix: 'rl:admin:' });
+
 const authLimiter = makeLimiter({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.authMaxRequests,
   prefix: 'rl:auth:',
 });
 
-module.exports = { generalLimiter, authLimiter, toolInfoLimiter, toolDownloadLimiter, toolStatusLimiter };
+module.exports = { generalLimiter, authLimiter, adminLimiter, toolInfoLimiter, toolDownloadLimiter, toolStatusLimiter };

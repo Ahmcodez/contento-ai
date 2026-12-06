@@ -13,6 +13,7 @@ const TRUNCATE_TABLES = [
   'workspace_members',
   'workspaces',
   'users',
+  'blog_posts',
 ];
 
 async function resetDb() {
