@@ -1,18 +1,24 @@
 import Link from 'next/link';
 import Button from '@/components/ui/Button';
 
-const LOGO_PLACEHOLDERS = ['Logo one', 'Logo two', 'Logo three', 'Logo four', 'Logo five'];
+// What the product really does, in the words people search for. Keep every line true: this sits
+// right under the headline and is the first thing a visitor (and a search engine) reads.
+const HIGHLIGHTS = [
+  { title: 'Finds the strongest moments', body: 'The AI reads the transcript and picks clips that open on a hook and end on a finished thought, spread across the whole video.' },
+  { title: 'Keeps the whole frame', body: 'Landscape video is fitted into vertical 9:16 without cropping off the sides, so nobody on screen gets cut out.' },
+  { title: 'Captions and copy included', body: 'Every clip gets burned-in captions, and you also get a blog post and social posts written from the same video.' },
+];
 
 export default function Hero() {
   return (
     <section className="relative bg-ice-hero px-6 pb-24 pt-20 sm:pt-28">
       <div className="mx-auto max-w-4xl text-center">
         <h1 className="font-jakarta text-5xl font-extrabold leading-[1.08] tracking-tight text-graphite sm:text-6xl">
-          Turn one video into <span className="text-gradient-brand">everything</span> your audience needs
+          Turn long videos into <span className="text-gradient-brand">short clips</span> with AI
         </h1>
         <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-steel sm:text-xl">
-          Upload a podcast, talk, or long-form video. Get ranked short clips with captions, plus a blog
-          post and social copy — grounded in what was actually said, not guessed.
+          Upload a podcast, interview or YouTube video and the AI video clipper finds the best moments, cuts them into captioned
+          Shorts, Reels and TikToks, and writes your blog post and social copy too, all based on what was actually said.
         </p>
 
         {/* Integrated upload/start bar */}
@@ -37,27 +43,14 @@ export default function Hero() {
         </div>
         <p className="mt-3 text-xs text-steel">No credit card required · Free plan available</p>
 
-        {/* Hero preview media frame — swap for a real product screen recording */}
-        <div className="relative mx-auto mt-14 aspect-video w-full max-w-4xl overflow-hidden rounded-2xl border border-mist bg-white shadow-xl shadow-slate-900/5">
-          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-ice-50 to-ice-100 text-sm text-steel">
-            [ Product demo preview — swap in a real screen recording ]
-          </div>
-        </div>
-
-        {/* Social proof — placeholders only until there are real logos to show */}
-        <div className="mt-14">
-          <p className="text-xs uppercase tracking-wide text-steel">Built for creators who publish everywhere</p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-10 gap-y-4">
-            {LOGO_PLACEHOLDERS.map((label) => (
-              <div
-                key={label}
-                className="flex h-8 w-24 items-center justify-center rounded border border-dashed border-mist text-[11px] text-steel/80"
-              >
-                {label}
-              </div>
-            ))}
-          </div>
-        </div>
+        <ul className="mx-auto mt-14 grid max-w-4xl gap-4 text-left sm:grid-cols-3">
+          {HIGHLIGHTS.map((item) => (
+            <li key={item.title} className="rounded-2xl border border-mist bg-white p-5 shadow-sm">
+              <h2 className="font-jakarta text-base font-bold text-graphite">{item.title}</h2>
+              <p className="mt-2 text-sm leading-relaxed text-steel">{item.body}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

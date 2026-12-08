@@ -9,7 +9,7 @@ export default function robots() {
         // Authenticated app screens and auth flows have nothing for a
         // crawler to usefully index and would otherwise dilute the
         // marketing homepage's relevance signal.
-        disallow: ['/dashboard', '/projects', '/usage', '/login', '/signup', '/forgot-password'],
+        disallow: ['/dashboard', '/projects', '/usage', '/login', '/signup', '/forgot-password', '/admin'],
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,

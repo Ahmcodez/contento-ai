@@ -16,9 +16,9 @@ import './globals.css';
 // sitemap) resolves relative to this.
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://contento.example';
 const SITE_NAME = 'Contento';
-const SITE_TITLE = 'Contento — Turn one video into everything';
+const SITE_TITLE = 'Contento: AI Video Clipper for Shorts, Reels & TikTok';
 const SITE_DESCRIPTION =
-  'Upload a long-form video and get a timestamped transcript, ranked short clips with captions, a grounded blog post, and social copy for every platform — automatically.';
+  'Turn long videos into captioned Shorts, Reels and TikToks. AI finds the best moments, keeps the whole frame, and writes your blog and social posts.';
 
 export const metadata = {
   metadataBase: new URL(SITE_URL),
@@ -59,12 +59,28 @@ export const metadata = {
 // specifically watch for and penalize.
 const structuredData = {
   '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: SITE_NAME,
-  applicationCategory: 'MultimediaApplication',
-  operatingSystem: 'Web',
-  description: SITE_DESCRIPTION,
-  url: SITE_URL,
+  '@graph': [
+    { '@type': 'Organization', '@id': `${SITE_URL}/#organization`, name: SITE_NAME, url: SITE_URL },
+    { '@type': 'WebSite', '@id': `${SITE_URL}/#website`, name: SITE_NAME, url: SITE_URL, publisher: { '@id': `${SITE_URL}/#organization` }, inLanguage: 'en' },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': `${SITE_URL}/#app`,
+      name: SITE_NAME,
+      applicationCategory: 'MultimediaApplication',
+      operatingSystem: 'Web',
+      description: SITE_DESCRIPTION,
+      url: SITE_URL,
+      // Only things the product really does.
+      featureList: [
+        'Turns long videos into short vertical clips',
+        'Finds clips that start on a hook',
+        'Keeps the whole picture in vertical clips without cropping',
+        'Burned-in captions',
+        'Writes a blog post and social media posts from the video',
+        'Free online video downloader',
+      ],
+    },
+  ],
 };
 
 export default function RootLayout({ children }) {

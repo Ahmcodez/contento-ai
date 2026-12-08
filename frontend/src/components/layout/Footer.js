@@ -14,9 +14,10 @@ export default function Footer() {
           <div className="grid grid-cols-2 gap-8 text-sm sm:grid-cols-4">
             <div className="flex flex-col gap-2">
               <span className="mb-1 text-[11px] font-medium uppercase tracking-[0.08em] text-steel">Product</span>
-              <a href="#how-it-works" className="text-steel hover:text-graphite">How it works</a>
-              <a href="#why-us" className="text-steel hover:text-graphite">Why Contento</a>
-              <a href="#pricing" className="text-steel hover:text-graphite">Pricing</a>
+              <Link href="/#how-it-works" className="text-steel hover:text-graphite">How it works</Link>
+              <Link href="/#why-us" className="text-steel hover:text-graphite">Why Contento</Link>
+              <Link href="/#pricing" className="text-steel hover:text-graphite">Pricing</Link>
+              <Link href="/blog" className="text-steel hover:text-graphite">Blog</Link>
             </div>
             <div className="flex flex-col gap-2">
               <span className="mb-1 text-[11px] font-medium uppercase tracking-[0.08em] text-steel">Free tools</span>
