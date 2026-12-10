@@ -219,6 +219,26 @@ Open endpoints used by the free downloader on the home page and the `/video-down
 - Streams the file as an attachment (`Content-Disposition`), with `Range` support, `Cache-Control: no-store`.
 - Errors: `404`, `409 NOT_READY`, `410 DOWNLOAD_CANCELLED`, `410 DOWNLOAD_EXPIRED` (files are deleted ~`TOOL_FILE_TTL_SECONDS` after they are made).
 
+## Blog
+
+Public, no login. Only *live* posts are returned: published, and not scheduled for a later time.
+
+### `GET /api/v1/blog/posts?page=1&pageSize=12`
+- Response `200`: `{ posts: PostSummary[], page, pageSize, total }`, newest first, without article bodies. `pageSize` max 50. Cacheable for a minute.
+
+### `GET /api/v1/blog/posts/:slug`
+- Response `200`: `{ post, related }` where `post` includes `contentMd`, `metaTitle`, `metaDescription`, `keywords`, and `related` is up to three other live posts.
+- Errors: `404` if the post is a draft, scheduled for later, or missing.
+
+### Admin (header `X-Admin-Key: <ADMIN_API_KEY>`, rate limited, never cached)
+- `GET /api/v1/admin/blog/posts` — every post, drafts and scheduled included, without bodies.
+- `GET /api/v1/admin/blog/posts/:id` — one post in full.
+- `POST /api/v1/admin/blog/posts` — create. Body: `title` (required), `slug` (made from the title if empty), `excerpt`, `contentMd`, `metaTitle`, `metaDescription`, `primaryKeyword`, `keywords[]`, `coverImageUrl` (https only), `coverImageAlt`, `authorName`, `status` (`draft`|`published`), `publishedAt` (ISO time; a future time schedules the post).
+- `PUT /api/v1/admin/blog/posts/:id` — replace. Editing a published post keeps its original publish date.
+- `DELETE /api/v1/admin/blog/posts/:id` — `204`.
+- Errors: `401` wrong key, `404` admin disabled (no `ADMIN_API_KEY`) or no such post, `409 SLUG_TAKEN`, `422 NOT_PUBLISHABLE` (a published post needs an excerpt and 300+ characters).
+- Details: `docs/BLOG_AND_SEO.md`.
+
 ## Usage
 
 ### `GET /api/v1/usage`
